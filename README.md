@@ -65,7 +65,8 @@ Email result is tracked separately in `email_status`: `SENT` only when Gmail its
 
 | Check | Rule | Outcome on failure |
 |---|---|---|
-| Required fields | Name, student number, course, year level, email, photo | `REJECTED` / `MISSING_FIELD` |
+| Required fields | Name, student number, course, year level, email | `REJECTED` / `MISSING_FIELD` |
+| Photo present | A file was uploaded | `REJECTED` / `MISSING_PHOTO` |
 | Student number | Format `YYYY-NNNN` | `REJECTED` / `INVALID_STUDENT_NUMBER` |
 | Email | Syntax check (the form also refuses invalid addresses) | `REJECTED` / `INVALID_EMAIL` |
 | File type | `.jpg`, `.jpeg` or `.png` | `REJECTED` / `UNSUPPORTED_FILE` |
@@ -120,7 +121,8 @@ Complete steps are in [`docs/SETUP.md`](docs/SETUP.md). Gmail setup, the email t
 - Uploaded photos are renamed to a generated reference (`APP-YYYYMMDD-HHMMSS-XXXX.png`). The applicant's original filename is never used.
 - Photos, temporary PDFs and final IDs live in private Drive folders and are not shared publicly.
 - Gmail and Google sign-ins are kept in n8n credentials. No secret is stored in the exported workflows. The IDs in each **Config** node are identifiers, and the exports ship with placeholders.
-- The audit log records reference, student number, event and reason only: no names, emails or photos. Email addresses and names are stored in the `Applications` sheet.
+- The audit log records the reference, student number, event and, depending on the event, the reason or the reviewer's typed name. It holds no applicant names, emails or photos. Applicant email addresses and names are stored in the `Applications` sheet.
+- The applicant form has no login. Publish it only while demonstrating, then unpublish it.
 
 ### Data retention and deletion
 

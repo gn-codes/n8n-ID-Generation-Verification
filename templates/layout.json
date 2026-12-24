@@ -1,0 +1,107 @@
+{
+  "_note": "Coordinates used by the Edit Image nodes (origin top-left, Horizontal Alignment Left, Vertical Alignment Top). Reference only; the workflows do not read this file.",
+  "card_size_px": {
+    "width": 1012,
+    "height": 638,
+    "note": "CR80 landscape at 300 dpi"
+  },
+  "photo": {
+    "resize_to": {
+      "width": 244,
+      "height": 332
+    },
+    "position": {
+      "x": 48,
+      "y": 150
+    },
+    "min_source_px": {
+      "width": 300,
+      "height": 400
+    }
+  },
+  "final_front": {
+    "full_name": [
+      330,
+      209,
+      34
+    ],
+    "student_number": [
+      330,
+      315,
+      38
+    ],
+    "course": [
+      330,
+      403,
+      34
+    ],
+    "year_level": [
+      620,
+      403,
+      34
+    ],
+    "valid_for": [
+      330,
+      490,
+      30
+    ]
+  },
+  "final_back": {
+    "application_ref": [
+      44,
+      458,
+      28
+    ],
+    "issued_on": [
+      520,
+      458,
+      28
+    ]
+  },
+  "temporary_front": {
+    "full_name": [
+      330,
+      209,
+      34
+    ],
+    "student_number": [
+      330,
+      315,
+      38
+    ],
+    "course": [
+      330,
+      403,
+      34
+    ],
+    "year_level": [
+      620,
+      403,
+      34
+    ],
+    "application_ref": [
+      330,
+      490,
+      24
+    ],
+    "issued_on": [
+      740,
+      490,
+      24
+    ]
+  },
+  "temporary_back": {
+    "application_ref": [
+      44,
+      458,
+      28
+    ],
+    "issued_on": [
+      520,
+      458,
+      28
+    ]
+  },
+  "format": "[x, y, font_size]",
+  "font_color": "#142860"
+}

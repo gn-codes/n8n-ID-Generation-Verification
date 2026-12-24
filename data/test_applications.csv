@@ -1,0 +1,15 @@
+test_id,scenario,submitted_full_name,student_number,submitted_course,submitted_year_level,contact_email,photo_file,expected_status,expected_reason,expected_temporary_id_email,notes
+T01,"Valid enrolled student, details match",Juan Miguel Dela Cruz,2022-0101,BSIT,4,juan.test@example.com,photo_01.png,ELIGIBLE,,Yes: 2-page PDF emailed,Happy path
+T02,Student number not in roster,Ricardo Lopez Estrada,2026-9999,BSIT,2,ricardo.test@example.com,photo_02.png,PENDING_REVIEW,NOT_FOUND,No,
+T03,Inactive (leave of absence),Paolo Gabriel Ramos,2022-0109,BSIT,4,paolo.test@example.com,photo_03.png,PENDING_REVIEW,INACTIVE,No,
+T04,Name differs from roster,Maria Clara Santos-Reyes,2022-0102,BSBA,4,maria.test@example.com,photo_04.png,PENDING_REVIEW,NAME_MISMATCH,No,Roster must not be overwritten
+T05,Course differs from roster,Katrina Joy Villanueva,2023-0201,BSN,3,katrina.test@example.com,photo_05.png,PENDING_REVIEW,COURSE_MISMATCH,No,Roster course is BSEd
+T06,Duplicate of T01,Juan Miguel Dela Cruz,2022-0101,BSIT,4,juan.test@example.com,photo_06.png,DUPLICATE,DUPLICATE_OF:<T01 reference>,No,Run after T01; no photo stored
+T07,Unsupported file type,Rafael Emmanuel Aquino,2023-0202,BSIT,3,rafael.test@example.com,invalid/not_an_image.txt,REJECTED,UNSUPPORTED_FILE,No,Pick All files in the file picker
+T08,Corrupt image with a valid extension,Bianca Louise Mendoza,2023-0203,BSBA,3,bianca.test@example.com,invalid/corrupt_photo.jpg,REJECTED,UNREADABLE_IMAGE,No,
+T09,Photo below 300 x 400 px,Carlo Andrei Navarro,2023-0204,BSCpE,3,carlo.test@example.com,invalid/tiny_lowres_photo.png,PENDING_REVIEW,LOW_QUALITY_PHOTO,No,
+T10,Required field missing,Hannah Grace Lim,2024-0304,,2,hannah.test@example.com,photo_07.png,REJECTED,MISSING_FIELD,No,Leave Course empty
+T11,Second valid student,Mark Anthony Pascual,2024-0301,BSIT,2,mark.test@example.com,photo_08.png,ELIGIBLE,,Yes: 2-page PDF emailed,
+T12,Photo larger than 5 MB,Hannah Grace Lim,2024-0304,BSN,2,hannah.test@example.com,invalid/oversized_photo.jpg,REJECTED,FILE_TOO_LARGE,No,5.66 MB JPEG
+T13,Year level differs from roster,Jose Antonio Reyes,2022-0103,BSCpE,3,jose.test@example.com,photo_04.png,PENDING_REVIEW,YEAR_MISMATCH,No,Roster year is 4
+T14,Invalid email address,Hannah Grace Lim,2024-0304,BSN,2,hannah.test@localhost,photo_07.png,(blocked),(blocked by the form),No,"The form itself refuses this address, so it never reaches the workflow. The workflow also validates it (INVALID_EMAIL)."

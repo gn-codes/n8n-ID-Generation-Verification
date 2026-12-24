@@ -1,0 +1,1646 @@
+{
+  "name": "WF-A Intake and Verification",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Student ID Application (DEMO)",
+        "formDescription": "DEMO / NOT VALID FOR IDENTIFICATION. Use fictional data only.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Full Name:",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Student Number:",
+              "placeholder": "2022-0101",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Course:",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "BSIT"
+                  },
+                  {
+                    "option": "BSBA"
+                  },
+                  {
+                    "option": "BSEd"
+                  },
+                  {
+                    "option": "BSN"
+                  },
+                  {
+                    "option": "BSCpE"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Year Level:",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "1"
+                  },
+                  {
+                    "option": "2"
+                  },
+                  {
+                    "option": "3"
+                  },
+                  {
+                    "option": "4"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Contact Email:",
+              "fieldType": "email",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "ID Photo:",
+              "fieldType": "file",
+              "acceptFileTypes": ".jpg,.jpeg,.png",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [
+        -320,
+        -160
+      ],
+      "id": "a89324d8-ef60-4ac5-b026-d244f8095c1c",
+      "name": "Student ID Application",
+      "webhookId": "8b0e8e49-bac5-4460-a171-6235267f4a04"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// CONFIG - edit the IDs below (see docs/SETUP.md, step 4).\n//   sheetId            = ID inside your Google Sheet URL (/d/<ID>/edit)\n//   uploadsFolderId    = private \"applicant-uploads\" Drive folder\n//   tempTemplateId     = temporary ID FRONT template (PNG in Drive)\n//   tempBackTemplateId = temporary ID BACK template (PNG in Drive)\n//   tempFolderId       = private \"temporary-ids\" Drive folder\n// ============================================================\nconst CONFIG = {\n  sheetId: 'PASTE_GOOGLE_SHEET_ID_HERE',\n  uploadsFolderId: 'PASTE_APPLICANT_UPLOADS_FOLDER_ID_HERE',\n  tempTemplateId: 'PASTE_TEMP_FRONT_TEMPLATE_FILE_ID_HERE',\n  tempBackTemplateId: 'PASTE_TEMP_BACK_TEMPLATE_FILE_ID_HERE',\n  tempFolderId: 'PASTE_TEMPORARY_IDS_FOLDER_ID_HERE',\n  // Rules (no need to edit)\n  minPhotoWidth: 300,\n  minPhotoHeight: 400,\n  maxPhotoBytes: 5 * 1024 * 1024,\n};\n\nif (Object.values(CONFIG).some((v) => typeof v === 'string' && v.startsWith('PASTE_'))) {\n  throw new Error('Setup incomplete: open the \"Config\" node and fill in all the IDs.');\n}\n\nreturn $input.all().map((i) => ({ json: { ...i.json, cfg: CONFIG }, binary: i.binary }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -144,
+        -160
+      ],
+      "id": "4c6a59e7-a488-41da-aab0-260b0f536bf4",
+      "name": "Config"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst j = item.json;\nconst cfg = $('Config').first().json.cfg;\n\nconst field = (k) => j[`${k}:`] ?? j[k];\nconst clean = (s) => String(s ?? '').replace(/\\s+/g, ' ').trim();\nconst pad = (n) => String(n).padStart(2, '0');\nconst now = new Date();\nconst stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;\nconst ref = `APP-${stamp}-${Math.random().toString(16).slice(2, 6).toUpperCase()}`;\n\nconst rec = {\n  application_ref: ref,\n  submitted_at: now.toISOString(),\n  full_name: clean(field('Full Name')),\n  student_number: clean(field('Student Number')),\n  course: clean(field('Course')),\n  year_level: clean(field('Year Level')),\n  contact_email: clean(field('Contact Email')).toLowerCase(),\n  photo_file_name: '',\n  photo_width: 0,\n  photo_height: 0,\n  low_quality: false,\n  validation_status: 'OK',\n  status: '',\n  review_reason: '',\n  reject_message: '',\n};\nconst reject = (code, msg) => [{ json: { ...rec, validation_status: 'REJECTED', status: 'REJECTED', review_reason: code, reject_message: msg } }];\n\nconst missing = ['full_name', 'student_number', 'course', 'year_level', 'contact_email'].filter((k) => !rec[k]);\nif (missing.length) return reject('MISSING_FIELD', `Missing required field(s): ${missing.join(', ')}`);\nif (!/^\\d{4}-\\d{4}$/.test(rec.student_number)) return reject('INVALID_STUDENT_NUMBER', 'Student number must look like 2022-0101');\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(rec.contact_email)) return reject('INVALID_EMAIL', 'Contact email is not valid');\n\nconst keys = Object.keys(item.binary || {});\nif (!keys.length) return reject('MISSING_PHOTO', 'No photo was uploaded');\nconst key = keys[0];\nconst bin = item.binary[key];\nconst ext = (String(bin.fileName || '').split('.').pop() || '').toLowerCase();\nif (!['jpg', 'jpeg', 'png'].includes(ext)) return reject('UNSUPPORTED_FILE', 'Only JPG or PNG photos are accepted. Please resubmit.');\n\nconst buf = await this.helpers.getBinaryDataBuffer(0, key);\nif (buf.length > cfg.maxPhotoBytes) return reject('FILE_TOO_LARGE', 'Photo is larger than 5 MB. Please resubmit a smaller file.');\n\nfunction readImage(b) {\n  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);\n  if (b.length >= 24 && b.subarray(0, 8).equals(PNG)) {\n    return { type: 'png', width: b.readUInt32BE(16), height: b.readUInt32BE(20) };\n  }\n  if (b.length > 10 && b[0] === 0xff && b[1] === 0xd8) {\n    let o = 2;\n    while (o + 9 < b.length) {\n      if (b[o] !== 0xff) { o++; continue; }\n      const m = b[o + 1];\n      if (m === 0xff) { o++; continue; }\n      if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) {\n        return { type: 'jpg', height: b.readUInt16BE(o + 5), width: b.readUInt16BE(o + 7) };\n      }\n      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { o += 2; continue; }\n      o += 2 + b.readUInt16BE(o + 2);\n    }\n  }\n  return null;\n}\nconst img = readImage(buf);\nif (!img || !img.width || !img.height) return reject('UNREADABLE_IMAGE', 'The photo could not be read. Please resubmit a valid JPG or PNG.');\n\nconst safeExt = img.type === 'png' ? 'png' : 'jpg';\nrec.photo_file_name = `${ref}.${safeExt}`;\nrec.photo_width = img.width;\nrec.photo_height = img.height;\nrec.low_quality = img.width < cfg.minPhotoWidth || img.height < cfg.minPhotoHeight;\n\nreturn [{\n  json: rec,\n  binary: { photo: { ...bin, fileName: rec.photo_file_name, fileExtension: safeExt, mimeType: img.type === 'png' ? 'image/png' : 'image/jpeg' } },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        -160
+      ],
+      "id": "5d466e15-4af0-4e08-a1c1-2e85662b045f",
+      "name": "Validate Submission"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "f7aac4c8-095d-4e87-aa62-7de62b8c114b",
+              "leftValue": "={{ $json.validation_status }}",
+              "rightValue": "OK",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        176,
+        -160
+      ],
+      "id": "2f710ea3-23bc-4724-8250-7e1d21ed19e9",
+      "name": "Input OK?"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Roster",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "student_number",
+              "lookupValue": "={{ $json.student_number }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        368,
+        -432
+      ],
+      "id": "aeb8755e-3d2e-4f41-860d-c24845064a1c",
+      "name": "Lookup Roster",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "student_number",
+              "lookupValue": "={{ $('Input OK?').first().json.student_number }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        576,
+        -432
+      ],
+      "id": "59703995-086d-4db6-abb0-88f9e8558235",
+      "name": "Lookup Existing Applications",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const v = $('Validate Submission').first();\nconst rec = { ...v.json };\n\nconst roster = $('Lookup Roster').all().map((i) => i.json).find((r) => r.student_number);\nconst existing = $('Lookup Existing Applications').all().map((i) => i.json).filter((r) => r.application_ref && r.student_number);\n\nconst BLOCKING = ['ELIGIBLE', 'PENDING_REVIEW', 'APPROVED', 'GENERATED'];\nconst dup = existing.find((r) => BLOCKING.includes(String(r.status).trim().toUpperCase()));\n\nconst norm = (s) => String(s ?? '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/\\s+/g, ' ').trim();\nconst reasons = [];\n\nif (dup) {\n  rec.status = 'DUPLICATE';\n  rec.review_reason = `DUPLICATE_OF:${dup.application_ref}`;\n} else {\n  if (!roster) {\n    reasons.push('NOT_FOUND');\n  } else {\n    if (norm(roster.enrollment_status) !== 'enrolled') reasons.push('INACTIVE');\n    if (norm(roster.full_name) !== norm(rec.full_name)) reasons.push('NAME_MISMATCH');\n    if (norm(roster.course) !== norm(rec.course)) reasons.push('COURSE_MISMATCH');\n    if (String(roster.year_level).trim() !== String(rec.year_level).trim()) reasons.push('YEAR_MISMATCH');\n  }\n  if (rec.low_quality) reasons.push('LOW_QUALITY_PHOTO');\n  rec.status = reasons.length ? 'PENDING_REVIEW' : 'ELIGIBLE';\n  rec.review_reason = reasons.join(';');\n}\n\nreturn [{ json: rec, binary: v.binary }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        -464
+      ],
+      "id": "26cb8e69-f9d0-4283-8b83-409d500895c9",
+      "name": "Verify Against Roster"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "9c4d751d-62ec-4131-aec5-5662d6c4a36c",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "DUPLICATE",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        880,
+        -432
+      ],
+      "id": "d845a4bb-96b5-449b-9215-e8c891795b27",
+      "name": "Store Photo?"
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "photo",
+        "name": "={{ $json.photo_file_name }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.cfg.uploadsFolderId }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1056,
+        -528
+      ],
+      "id": "6dbcc2e1-d794-4e50-b17d-f424f64fb773",
+      "name": "Upload Photo"
+    },
+    {
+      "parameters": {
+        "jsCode": "const inp = $input.first().json;\nlet rec;\ntry { rec = $('Verify Against Roster').first().json; } catch (e) { rec = $('Validate Submission').first().json; }\n\nconst photoId = inp.id && !inp.application_ref ? inp.id : '';\n\nreturn [{\n  json: {\n    application_ref: rec.application_ref,\n    submitted_at: rec.submitted_at,\n    full_name: rec.full_name,\n    student_number: rec.student_number,\n    course: rec.course,\n    year_level: rec.year_level,\n    contact_email: rec.contact_email,\n    photo_file_id: photoId,\n    status: rec.status,\n    review_reason: rec.review_reason,\n    approved_by: '',\n    approved_at: '',\n    output_front_id: '',\n    output_back_id: '',\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1184,
+        -304
+      ],
+      "id": "33caa4a8-3409-4e5c-bb61-9ad5c65d43cb",
+      "name": "Build Application Row"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "application_ref",
+              "displayName": "application_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "submitted_at",
+              "displayName": "submitted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "full_name",
+              "displayName": "full_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "student_number",
+              "displayName": "student_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "course",
+              "displayName": "course",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "year_level",
+              "displayName": "year_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "contact_email",
+              "displayName": "contact_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "photo_file_id",
+              "displayName": "photo_file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "review_reason",
+              "displayName": "review_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "approved_by",
+              "displayName": "approved_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "approved_at",
+              "displayName": "approved_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "output_front_id",
+              "displayName": "output_front_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "output_back_id",
+              "displayName": "output_back_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1344,
+        -400
+      ],
+      "id": "5532defb-d489-445f-a82c-5d6fc7ff0164",
+      "name": "Save Application"
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $('Build Application Row').first().json;\nreturn [{\n  json: {\n    timestamp: new Date().toISOString(),\n    application_ref: r.application_ref,\n    event: `APPLICATION_${r.status}`,\n    detail: `student_number=${r.student_number}; reason=${r.review_reason || 'none'}`,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        -400
+      ],
+      "id": "f20cf00c-01eb-4218-88d0-1ad8f8a9e581",
+      "name": "Build Audit Entry"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Audit_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "application_ref",
+              "displayName": "application_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "event",
+              "displayName": "event",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "detail",
+              "displayName": "detail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1696,
+        -400
+      ],
+      "id": "d3df3c6c-7622-4091-a995-7985c2dd5102",
+      "name": "Write Audit Log"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "65561199-4a93-45f5-8e27-6245f0697ba2",
+              "leftValue": "={{ $('Build Application Row').first().json.status }}",
+              "rightValue": "ELIGIBLE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1888,
+        -400
+      ],
+      "id": "e5d9a33b-9fa9-4602-a99f-1a85292ec78e",
+      "name": "ELIGIBLE?"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.cfg.tempTemplateId }}",
+          "mode": "id"
+        },
+        "options": {
+          "binaryPropertyName": "data"
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2096,
+        -784
+      ],
+      "id": "aad4e442-b7a6-4356-9632-a7b747e29f69",
+      "name": "Get Temp Front Template"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $('Build Application Row').first().json.photo_file_id }}",
+          "mode": "id"
+        },
+        "options": {
+          "binaryPropertyName": "photo"
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2112,
+        -544
+      ],
+      "id": "7c8204ed-47aa-48de-85a1-817057182b82",
+      "name": "Get Student Photo"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.3,
+      "position": [
+        2336,
+        -688
+      ],
+      "id": "fc74cb6f-4f63-44f6-82a1-c82ea3c62ffe",
+      "name": "Combine Template and Photo"
+    },
+    {
+      "parameters": {
+        "operation": "resize",
+        "dataPropertyName": "photo",
+        "width": 244,
+        "height": 332,
+        "resizeOption": "ignoreAspectRatio",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        2480,
+        -480
+      ],
+      "id": "62cd7437-8c6c-46c3-87ce-2cb6909b38d6",
+      "name": "Resize Photo"
+    },
+    {
+      "parameters": {
+        "operation": "composite",
+        "dataPropertyNameComposite": "photo",
+        "positionX": 48,
+        "positionY": 150,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        2624,
+        -480
+      ],
+      "id": "083ef1f1-fc94-4aa8-aee2-339e0cde1d66",
+      "name": "Place Photo"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Lookup Roster').first().json.full_name }}",
+        "fontSize": 34,
+        "fontColor": "#142860",
+        "positionX": 330,
+        "positionY": 209,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        2768,
+        -480
+      ],
+      "id": "eef14996-251b-447e-8540-58653c28b9af",
+      "name": "Front - Full Name"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Lookup Roster').first().json.student_number }}",
+        "fontSize": 38,
+        "fontColor": "#142860",
+        "positionX": 330,
+        "positionY": 315,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        2944,
+        -480
+      ],
+      "id": "955054e1-68be-4f4a-bb54-114036f58c24",
+      "name": "Front - Student Number"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Lookup Roster').first().json.course }}",
+        "fontSize": 34,
+        "fontColor": "#142860",
+        "positionX": 330,
+        "positionY": 403,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        3136,
+        -480
+      ],
+      "id": "2d7aed6a-7459-416b-aa21-5fcc783583b5",
+      "name": "Front - Course"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Build Application Row').first().json.application_ref }}",
+        "fontSize": 24,
+        "fontColor": "#142860",
+        "positionX": 330,
+        "positionY": 490,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        -240
+      ],
+      "id": "d735c4f8-8984-4f6d-ae12-cc368ccefc52",
+      "name": "Front - Application Ref"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ new Date().toISOString().slice(0, 10) }}",
+        "fontSize": 24,
+        "fontColor": "#142860",
+        "positionX": 740,
+        "positionY": 490,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {
+          "format": "jpeg"
+        }
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        2816,
+        -240
+      ],
+      "id": "2a8dc457-93f0-4234-8ac7-5b4a196dbcbc",
+      "name": "Front - Issued On"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ 'Year ' + String($('Lookup Roster').first().json.year_level) }}",
+        "fontSize": 34,
+        "fontColor": "#142860",
+        "positionX": 620,
+        "positionY": 403,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        2480,
+        -240
+      ],
+      "id": "b52b9f29-8d55-4721-8465-496c532cacda",
+      "name": "Front - Year Level"
+    },
+    {
+      "parameters": {
+        "jsCode": "const front = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst back = await this.helpers.getBinaryDataBuffer(0, 'back');\n\nfunction jpegInfo(b, label) {\n  if (!(b.length > 10 && b[0] === 0xff && b[1] === 0xd8)) {\n    throw new Error(`The ${label} card image is not a JPEG. On its last Edit Image node, add the option Format = jpeg.`);\n  }\n  let o = 2;\n  while (o + 9 < b.length) {\n    if (b[o] !== 0xff) { o++; continue; }\n    const m = b[o + 1];\n    if (m === 0xff) { o++; continue; }\n    if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) {\n      return { h: b.readUInt16BE(o + 5), w: b.readUInt16BE(o + 7), c: b[o + 9] };\n    }\n    if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { o += 2; continue; }\n    o += 2 + b.readUInt16BE(o + 2);\n  }\n  throw new Error(`Could not read the ${label} JPEG size.`);\n}\n\nconst imgs = [\n  { jpg: front, ...jpegInfo(front, 'front') },\n  { jpg: back, ...jpegInfo(back, 'back') },\n];\n\nconst parts = [];\nconst offs = [];\nlet len = 0;\nconst add = (x) => { const buf = Buffer.isBuffer(x) ? x : Buffer.from(x, 'latin1'); parts.push(buf); len += buf.length; };\nconst obj = (n, body) => { offs[n] = len; add(`${n} 0 obj\\n`); add(body); add('\\nendobj\\n'); };\nconst pt = (px) => Math.round((px * 72) / 300 * 100) / 100;\n\nadd('%PDF-1.4\\n');\nobj(1, '<< /Type /Catalog /Pages 2 0 R >>');\nobj(2, '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>');\nimgs.forEach((im, i) => {\n  const base = 3 + i * 3;\n  const pw = pt(im.w);\n  const ph = pt(im.h);\n  obj(base, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${base + 1} 0 R >> >> /Contents ${base + 2} 0 R >>`);\n  offs[base + 1] = len;\n  add(`${base + 1} 0 obj\\n<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace ${im.c === 1 ? '/DeviceGray' : '/DeviceRGB'} /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.jpg.length} >>\\nstream\\n`);\n  add(im.jpg);\n  add('\\nendstream\\nendobj\\n');\n  const content = `q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;\n  obj(base + 2, `<< /Length ${content.length} >>\\nstream\\n${content}\\nendstream`);\n});\nconst total = 9;\nconst xref = len;\nadd(`xref\\n0 ${total}\\n0000000000 65535 f \\n`);\nfor (let i = 1; i < total; i++) add(String(offs[i]).padStart(10, '0') + ' 00000 n \\n');\nadd(`trailer\\n<< /Size ${total} /Root 1 0 R >>\\nstartxref\\n${xref}\\n%%EOF\\n`);\nconst pdf = Buffer.concat(parts);\n\nconst ref = $('Build Application Row').first().json.application_ref;\nconst bin = await this.helpers.prepareBinaryData(pdf, `${ref}_temporary.pdf`, 'application/pdf');\nreturn [{ json: { application_ref: ref, temp_pdf_name: `${ref}_temporary.pdf` }, binary: { pdf: bin } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3152,
+        -224
+      ],
+      "id": "43d68ae5-670b-4c99-a1b1-00e42f2f4e97",
+      "name": "Make Temporary PDF"
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "pdf",
+        "name": "={{ $json.temp_pdf_name }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.cfg.tempFolderId }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        3376,
+        -224
+      ],
+      "id": "6c0bc30c-a82b-4e22-bd22-b037b1e091a4",
+      "name": "Save Temporary PDF"
+    },
+    {
+      "parameters": {
+        "jsCode": "const up = $input.first().json;\nconst app = $('Build Application Row').first().json;\nconst person = $('Lookup Roster').first().json;\n\nreturn [{\n  json: {\n    application_ref: app.application_ref,\n    temp_pdf_file_id: up.id,\n    to: app.contact_email,\n    full_name: person.full_name,\n  },\n  binary: $('Make Temporary PDF').first().binary,\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3584,
+        -240
+      ],
+      "id": "c4915b68-2a6e-482c-b911-7c41f3f8e25f",
+      "name": "Prepare Email"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.to }}",
+        "subject": "=Temporary Demo ID - {{ $json.application_ref }}",
+        "message": "=<p>Hello {{ $json.full_name }},</p>\n<p>Your application (<b>{{ $json.application_ref }}</b>) passed the initial roster check. Your temporary demo ID is attached as a PDF.</p>\n<p>Please note:</p>\n<ul>\n  <li>This is a <b>TEMPORARY DEMO ID</b>. It is <b>NOT VALID FOR IDENTIFICATION</b>.</li>\n  <li>It does <b>NOT</b> mean your application is finally approved. An administrator must still review and approve it before a final ID is generated.</li>\n</ul>\n<p>This is an automated message from a fictional portfolio demo (Lakeview Demo College).</p>",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "pdf"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        3776,
+        -240
+      ],
+      "id": "46c786f0-4eec-4708-a7b0-1bfc5990f64a",
+      "name": "Send Temporary ID Email",
+      "executeOnce": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const j = $input.first().json;\nconst app = $('Build Application Row').first().json;\nconst prep = $('Prepare Email').first().json;\n\n// Count it as sent only if Gmail itself confirmed it.\nconst sent = Array.isArray(j.labelIds) && j.labelIds.includes('SENT') && !j.error;\nconst raw = j.error && (j.error.message || j.error);\nconst note = sent ? 'Gmail confirmed SENT' : String(raw || 'Gmail did not confirm SENT').slice(0, 200);\n\nreturn [{\n  json: {\n    application_ref: app.application_ref,\n    temp_pdf_file_id: prep.temp_pdf_file_id,\n    email_status: sent ? 'SENT' : 'FAILED',\n    email_at: new Date().toISOString(),\n    email_note: note,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3984,
+        -240
+      ],
+      "id": "73a77831-f839-45ea-803c-5e636018a5de",
+      "name": "Record Email Result"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "application_ref"
+          ],
+          "schema": [
+            {
+              "id": "application_ref",
+              "displayName": "application_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "submitted_at",
+              "displayName": "submitted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "full_name",
+              "displayName": "full_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "student_number",
+              "displayName": "student_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "course",
+              "displayName": "course",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "year_level",
+              "displayName": "year_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "contact_email",
+              "displayName": "contact_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "photo_file_id",
+              "displayName": "photo_file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "review_reason",
+              "displayName": "review_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "approved_by",
+              "displayName": "approved_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "approved_at",
+              "displayName": "approved_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "output_front_id",
+              "displayName": "output_front_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "output_back_id",
+              "displayName": "output_back_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "temp_pdf_file_id",
+              "displayName": "temp_pdf_file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email_status",
+              "displayName": "email_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email_at",
+              "displayName": "email_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "email_note",
+              "displayName": "email_note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4208,
+        -240
+      ],
+      "id": "029fa9be-06aa-4cb2-b216-d835e3d0e642",
+      "name": "Update Email Status"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.cfg.tempBackTemplateId }}",
+          "mode": "id"
+        },
+        "options": {
+          "binaryPropertyName": "back"
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        2032,
+        -224
+      ],
+      "id": "5985b5c1-7d1e-49d5-bde1-4710d1ee5d07",
+      "name": "Get Temp Back Template"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "dataPropertyName": "back",
+        "text": "={{ $('Build Application Row').first().json.application_ref }}",
+        "fontSize": 28,
+        "fontColor": "#142860",
+        "positionX": 44,
+        "positionY": 458,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        2256,
+        -48
+      ],
+      "id": "b5746627-2b0a-4e26-bc23-50854a80f7b3",
+      "name": "Back - Application Ref"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "dataPropertyName": "back",
+        "text": "={{ new Date().toISOString().slice(0, 10) }}",
+        "fontSize": 28,
+        "fontColor": "#142860",
+        "positionX": 520,
+        "positionY": 458,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "options": {
+          "format": "jpeg"
+        }
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        2480,
+        -48
+      ],
+      "id": "45ef8438-9a1c-4d42-a333-a4740a24d285",
+      "name": "Back - Issued On"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.3,
+      "position": [
+        2976,
+        -112
+      ],
+      "id": "c6c8dcde-18c8-4108-bc34-bc7b5cdc45e2",
+      "name": "Combine Front and Back"
+    },
+    {
+      "parameters": {
+        "content": "## WF-A - Intake, Verification and Temporary ID\nApplicant form -> validate -> roster and duplicate check -> save row.\nIf ELIGIBLE: draw the temporary card (front and back), make a 2-page PDF, save it privately, email it with Gmail, record the result.\n\n**Before the first run:** open **Config** and paste your IDs. Select your Google Sheets, Google Drive and Gmail credentials on the nodes that ask for them.\n\nDEMO data only. Not valid for identification.",
+        "height": 290,
+        "width": 560
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -320,
+        -1154
+      ],
+      "id": "7c792022-41d7-4f9f-952e-25a360eca6d0",
+      "name": "Notes"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Student ID Application": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Validate Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Submission": {
+      "main": [
+        [
+          {
+            "node": "Input OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input OK?": {
+      "main": [
+        [
+          {
+            "node": "Lookup Roster",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Application Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Roster": {
+      "main": [
+        [
+          {
+            "node": "Lookup Existing Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Existing Applications": {
+      "main": [
+        [
+          {
+            "node": "Verify Against Roster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Against Roster": {
+      "main": [
+        [
+          {
+            "node": "Store Photo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Photo?": {
+      "main": [
+        [
+          {
+            "node": "Upload Photo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Application Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Photo": {
+      "main": [
+        [
+          {
+            "node": "Build Application Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Application Row": {
+      "main": [
+        [
+          {
+            "node": "Save Application",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Application": {
+      "main": [
+        [
+          {
+            "node": "Build Audit Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Audit Entry": {
+      "main": [
+        [
+          {
+            "node": "Write Audit Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Audit Log": {
+      "main": [
+        [
+          {
+            "node": "ELIGIBLE?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ELIGIBLE?": {
+      "main": [
+        [
+          {
+            "node": "Get Temp Front Template",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Student Photo",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Temp Back Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Temp Front Template": {
+      "main": [
+        [
+          {
+            "node": "Combine Template and Photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Student Photo": {
+      "main": [
+        [
+          {
+            "node": "Combine Template and Photo",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combine Template and Photo": {
+      "main": [
+        [
+          {
+            "node": "Resize Photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resize Photo": {
+      "main": [
+        [
+          {
+            "node": "Place Photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Place Photo": {
+      "main": [
+        [
+          {
+            "node": "Front - Full Name",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Full Name": {
+      "main": [
+        [
+          {
+            "node": "Front - Student Number",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Student Number": {
+      "main": [
+        [
+          {
+            "node": "Front - Course",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Course": {
+      "main": [
+        [
+          {
+            "node": "Front - Year Level",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Application Ref": {
+      "main": [
+        [
+          {
+            "node": "Front - Issued On",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Year Level": {
+      "main": [
+        [
+          {
+            "node": "Front - Application Ref",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Issued On": {
+      "main": [
+        [
+          {
+            "node": "Combine Front and Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make Temporary PDF": {
+      "main": [
+        [
+          {
+            "node": "Save Temporary PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Temporary PDF": {
+      "main": [
+        [
+          {
+            "node": "Prepare Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Email": {
+      "main": [
+        [
+          {
+            "node": "Send Temporary ID Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Temporary ID Email": {
+      "main": [
+        [
+          {
+            "node": "Record Email Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Email Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Email Result": {
+      "main": [
+        [
+          {
+            "node": "Update Email Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Temp Back Template": {
+      "main": [
+        [
+          {
+            "node": "Back - Application Ref",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Back - Application Ref": {
+      "main": [
+        [
+          {
+            "node": "Back - Issued On",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Back - Issued On": {
+      "main": [
+        [
+          {
+            "node": "Combine Front and Back",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combine Front and Back": {
+      "main": [
+        [
+          {
+            "node": "Make Temporary PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  }
+}

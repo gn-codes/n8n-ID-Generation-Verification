@@ -1,0 +1,21 @@
+student_number,full_name,course,year_level,enrollment_status
+2022-0101,Juan Miguel Dela Cruz,BSIT,4,Enrolled
+2022-0102,Maria Clara Santos,BSBA,4,Enrolled
+2022-0103,Jose Antonio Reyes,BSCpE,4,Enrolled
+2022-0104,Angela Rose Bautista,BSN,4,Enrolled
+2022-0109,Paolo Gabriel Ramos,BSIT,4,Inactive - Leave of Absence
+2023-0201,Katrina Joy Villanueva,BSEd,3,Enrolled
+2023-0202,Rafael Emmanuel Aquino,BSIT,3,Enrolled
+2023-0203,Bianca Louise Mendoza,BSBA,3,Enrolled
+2023-0204,Carlo Andrei Navarro,BSCpE,3,Enrolled
+2023-0210,Sofia Isabel Castillo,BSN,3,Inactive - Withdrawn
+2024-0301,Mark Anthony Pascual,BSIT,2,Enrolled
+2024-0302,Jasmine Nicole Flores,BSEd,2,Enrolled
+2024-0303,Daniel Joseph Garcia,BSBA,2,Enrolled
+2024-0304,Hannah Grace Lim,BSN,2,Enrolled
+2025-0401,Nathaniel Luis Soriano,BSCpE,1,Enrolled
+2025-0402,Elisha Mae Domingo,BSIT,1,Enrolled
+2025-0403,Gabriel Marco Tan,BSBA,1,Enrolled
+2025-0404,Trisha Anne Manalo,BSEd,1,Enrolled
+2025-0405,Vincent Paul Cortez,BSN,1,Enrolled
+2025-0406,Leah Marie Santiago,BSCpE,1,Enrolled

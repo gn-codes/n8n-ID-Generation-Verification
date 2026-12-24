@@ -1,0 +1,200 @@
+{
+  "name": "Setup Check",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "id": "4f4d7dcc-eea0-4ccc-a63d-d550de8133c6",
+      "name": "Run Setup Check"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// CONFIG - paste your Google Sheet ID and the four template file IDs.\n// ============================================================\nconst CONFIG = {\n  sheetId: 'PASTE_GOOGLE_SHEET_ID_HERE',\n  templates: {\n    'Final ID front template': 'PASTE_FRONT_TEMPLATE_FILE_ID_HERE',\n    'Final ID back template': 'PASTE_BACK_TEMPLATE_FILE_ID_HERE',\n    'Temporary ID front template': 'PASTE_TEMP_FRONT_TEMPLATE_FILE_ID_HERE',\n    'Temporary ID back template': 'PASTE_TEMP_BACK_TEMPLATE_FILE_ID_HERE',\n  },\n};\n\nconst all = [CONFIG.sheetId, ...Object.values(CONFIG.templates)];\nif (all.some((v) => String(v).startsWith('PASTE_'))) {\n  throw new Error('Setup incomplete: open the \"Config\" node and fill in all the IDs.');\n}\n\nreturn [{ json: { cfg: CONFIG } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "id": "4a0bb4ce-a542-4355-9ba1-27ed0d67e926",
+      "name": "Config"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Roster",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        480,
+        300
+      ],
+      "id": "e12d09a9-2d91-4120-90db-237569734e9e",
+      "name": "Read Roster",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json).filter((r) => Object.keys(r).some((k) => k !== 'row_number'));\nconst REQUIRED = ['student_number', 'full_name', 'course', 'year_level', 'enrollment_status'];\nconst COURSES = ['BSIT', 'BSBA', 'BSEd', 'BSN', 'BSCpE'];\nconst results = [];\nconst add = (check, ok, detail) => results.push({ check, result: ok ? 'PASS' : 'FAIL', detail });\n\nif (!rows.length) {\n  add('Roster has data rows', false, 'The Roster tab is empty or could not be read');\n  return [{ json: { results } }];\n}\n\nconst cols = new Set(rows.flatMap((r) => Object.keys(r)));\nconst missing = REQUIRED.filter((c) => !cols.has(c));\nadd('Roster columns are complete', !missing.length, missing.length ? `Missing: ${missing.join(', ')}` : REQUIRED.join(', '));\nadd('Roster has data rows', true, `${rows.length} rows`);\nif (missing.length) return [{ json: { results } }];\n\nconst bad = { format: [], dup: [], name: [], course: [], year: [], status: [] };\nconst seen = new Map();\nrows.forEach((r, i) => {\n  const n = r.row_number ?? i + 2;\n  const sn = String(r.student_number ?? '').trim();\n  if (!/^\\d{4}-\\d{4}$/.test(sn)) bad.format.push(n);\n  if (seen.has(sn)) bad.dup.push(`${n} (same as ${seen.get(sn)})`); else seen.set(sn, n);\n  if (!String(r.full_name ?? '').trim()) bad.name.push(n);\n  if (!COURSES.includes(String(r.course ?? '').trim())) bad.course.push(n);\n  if (![1, 2, 3, 4].includes(Number(String(r.year_level ?? '').trim()))) bad.year.push(n);\n  if (!String(r.enrollment_status ?? '').trim()) bad.status.push(n);\n});\nconst list = (a) => `Rows ${a.slice(0, 10).join(', ')}${a.length > 10 ? ', ...' : ''}`;\nconst rule = (check, arr, okDetail) => add(check, !arr.length, arr.length ? list(arr) : okDetail);\nrule('Student numbers look like YYYY-NNNN', bad.format, `${rows.length} checked`);\nrule('No duplicate student numbers', bad.dup, 'All unique');\nrule('Every row has a full name', bad.name, 'All present');\nrule('Courses match the form list', bad.course, 'BSIT, BSBA, BSEd, BSN, BSCpE');\nrule('Year levels are 1 to 4', bad.year, 'All valid');\nrule('Every row has an enrollment status', bad.status, 'All present');\nconst enrolled = rows.filter((r) => String(r.enrollment_status).trim().toLowerCase() === 'enrolled').length;\nadd('At least one student is Enrolled', enrolled > 0, `${enrolled} enrolled, ${rows.length - enrolled} other`);\n\nreturn [{ json: { results } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ],
+      "id": "ba2ba0ea-b0ee-4afa-880f-f51beae46a90",
+      "name": "Check Roster"
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json.cfg;\nreturn Object.entries(cfg.templates).map(([label, id]) => ({ json: { label, id } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        300
+      ],
+      "id": "50b37232-7e18-4881-b725-c68b3be268f0",
+      "name": "List Templates"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1200,
+        300
+      ],
+      "id": "479bff88-4b42-4dae-893a-8c0dfb2a85d1",
+      "name": "Open Template",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const meta = $('List Templates').all().map((i) => i.json);\nconst results = [...$('Check Roster').first().json.results];\n\n// The file name each template must have in Drive.\nconst EXPECTED = {\n  'Final ID front template': 'id_front_template.png',\n  'Final ID back template': 'id_back_template.png',\n  'Temporary ID front template': 'id_temp_template.png',\n  'Temporary ID back template': 'id_temp_back_template.png',\n};\n\nconst got = $input.all();\nconst opened = got\n  .map((f) => (f.binary ? Object.values(f.binary)[0] : null))\n  .filter(Boolean);\nconst errors = got\n  .map((f) => f.json && f.json.error)\n  .filter(Boolean)\n  .map((e) => (typeof e === 'string' ? e : e.message || 'unknown error'));\n\nmeta.forEach((m) => {\n  const name = `${m.label} found`;\n  const want = EXPECTED[m.label];\n  const hit = opened.find((b) => b.fileName === want);\n  if (!hit) {\n    const why = errors.length ? ` (${errors[0]})` : '';\n    results.push({ check: name, result: 'FAIL', detail: `Could not open ${want}. Check this ID in Config and that the file is still in Drive${why}`.slice(0, 200) });\n  } else if (hit.mimeType !== 'image/png') {\n    results.push({ check: name, result: 'FAIL', detail: `Expected a PNG, got ${hit.mimeType}` });\n  } else {\n    results.push({ check: name, result: 'PASS', detail: hit.fileName });\n  }\n});\n\nconst failed = results.filter((r) => r.result === 'FAIL').length;\nconst out = results.map((r) => ({ json: r }));\nout.push({ json: { check: 'OVERALL', result: failed ? 'FAIL' : 'PASS', detail: failed ? `${failed} check(s) failed` : `${results.length} checks passed` } });\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        300
+      ],
+      "id": "fcda570e-875b-4463-8624-82a219aea59e",
+      "name": "Build Report"
+    },
+    {
+      "parameters": {
+        "content": "## Setup Check\nClick **Execute workflow** once after setup. It checks the Roster (columns, student number format, duplicates, course and year values) and that the four ID template PNGs open from Drive. Read the result in the **Table** tab of the last node: every line should be PASS.\n\nPaste your IDs into **Config** first. Select your Google Sheets and Google Drive credentials.",
+        "height": 230,
+        "width": 560
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -10
+      ],
+      "id": "ef34c7b3-d047-43eb-91a8-4158bb1a3f1a",
+      "name": "Notes"
+    }
+  ],
+  "connections": {
+    "Run Setup Check": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Read Roster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Roster": {
+      "main": [
+        [
+          {
+            "node": "Check Roster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Roster": {
+      "main": [
+        [
+          {
+            "node": "List Templates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Templates": {
+      "main": [
+        [
+          {
+            "node": "Open Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open Template": {
+      "main": [
+        [
+          {
+            "node": "Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,1697 @@
+{
+  "name": "WF-B Approval and ID Rendering",
+  "nodes": [
+    {
+      "parameters": {
+        "authentication": "basicAuth",
+        "formTitle": "ID Application Review (ADMIN DEMO)",
+        "formDescription": "Authorized school administrators only. DEMO.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Application Ref",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Decision",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve"
+                  },
+                  {
+                    "option": "Deny"
+                  },
+                  {
+                    "option": "Resend Temporary ID"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Reviewer Name",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [
+        0,
+        384
+      ],
+      "id": "decc9779-7fc2-45e4-8bc2-7d7df34e58aa",
+      "name": "Admin Review Form",
+      "webhookId": "caf6237a-1259-4864-b212-d9d80ce7b0c1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================\n// CONFIG - edit the IDs below (see docs/SETUP.md, step 4).\n//   sheetId           = ID inside your Google Sheet URL (/d/<ID>/edit)\n//   generatedFolderId = private \"generated-ids\" Drive folder\n//   frontTemplateId / backTemplateId = the two FINAL ID template PNGs in Drive\n// ============================================================\nconst CONFIG = {\n  sheetId: 'PASTE_GOOGLE_SHEET_ID_HERE',\n  generatedFolderId: 'PASTE_GENERATED_IDS_FOLDER_ID_HERE',\n  frontTemplateId: 'PASTE_FRONT_TEMPLATE_FILE_ID_HERE',\n  backTemplateId: 'PASTE_BACK_TEMPLATE_FILE_ID_HERE',\n  academicYear: 'A.Y. 2026-2027',\n};\n\nif (['sheetId', 'generatedFolderId', 'frontTemplateId', 'backTemplateId'].some((k) => CONFIG[k].startsWith('PASTE_'))) {\n  throw new Error('Setup incomplete: open the \"Config\" node and fill in the Sheet ID, the generated-ids folder ID and the two template file IDs.');\n}\n\nconst j = $input.first().json;\nconst field = (k) => j[`${k}:`] ?? j[k];\n\nreturn [{\n  json: {\n    cfg: CONFIG,\n    application_ref: String(field('Application Ref') ?? '').trim(),\n    decision: String(field('Decision') ?? '').trim(),\n    reviewer: String(field('Reviewer Name') ?? '').replace(/\\s+/g, ' ').trim(),\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        384
+      ],
+      "id": "650daa99-5abd-49b1-9e92-61577ff624bf",
+      "name": "Config"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "=application_ref",
+              "lookupValue": "={{ $('Config').first().json.application_ref }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        400,
+        384
+      ],
+      "id": "734f92a8-7a42-4ca8-82f9-ffcc8f05854d",
+      "name": "Lookup Application",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Roster",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "=student_number",
+              "lookupValue": "={{ $json.student_number || '__NONE__' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        592,
+        384
+      ],
+      "id": "37c7cc57-f628-414e-b833-fd8e89a537ac",
+      "name": "Lookup Roster",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Config').first().json;\nconst app = $('Lookup Application').all().map((i) => i.json).find((r) => r.application_ref);\nconst roster = $('Lookup Roster').all().map((i) => i.json).find((r) => r.student_number);\n\nconst block = (message) => [{ json: { action: 'BLOCKED', message, application_ref: req.application_ref } }];\n\nif (!['Approve', 'Deny', 'Resend Temporary ID'].includes(req.decision)) return block('Unknown decision');\nif (!app) return block('Application reference not found');\n\nconst status = String(app.status).trim().toUpperCase();\n\nif (req.decision === 'Resend Temporary ID') {\n  if (status !== 'ELIGIBLE') return block(`A temporary ID can only be resent for ELIGIBLE applications. Current status: ${status}`);\n  const mail = String(app.email_status || '').trim().toUpperCase();\n  if (mail !== 'FAILED') return block(`Resend is only for applications whose email failed. Current email status: ${mail || 'none'}`);\n  if (!app.temp_pdf_file_id) return block('No temporary PDF on file for this application');\n  return [{\n    json: {\n      action: 'RESEND',\n      application_ref: app.application_ref,\n      temp_pdf_file_id: app.temp_pdf_file_id,\n      to: app.contact_email,\n      full_name: (roster && roster.full_name) || app.full_name,\n      reviewer: req.reviewer,\n    },\n  }];\n}\n\nif (!['ELIGIBLE', 'PENDING_REVIEW'].includes(status)) {\n  return block(`This application cannot be reviewed. Current status: ${status}`);\n}\n\nconst now = new Date().toISOString();\n\nif (req.decision === 'Deny') {\n  return [{ json: { action: 'DENY', application_ref: app.application_ref, student_number: app.student_number, reviewer: req.reviewer, approved_at: now } }];\n}\n\nif (!app.photo_file_id) return block('No photo on file for this application');\n\nconst src = roster || app;\n\nreturn [{\n  json: {\n    action: 'RENDER',\n    application_ref: app.application_ref,\n    student_number: app.student_number,\n    reviewer: req.reviewer,\n    approved_at: now,\n    issued_on: now.slice(0, 10),\n    data_source: roster ? 'ROSTER' : 'APPLICATION',\n    final_name: src.full_name,\n    final_course: src.course,\n    final_year: `Year ${String(src.year_level).trim()}`,\n    photo_file_id: app.photo_file_id,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        768,
+        384
+      ],
+      "id": "c59706e5-f2ac-4bf8-8282-fc1e5552329b",
+      "name": "Approval Gate"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "842194fd-bb5d-4e0b-b28f-f976310462b4",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "RENDER",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        928,
+        384
+      ],
+      "id": "f8ded23d-2a5b-4aeb-9ab9-8e775fa8e50f",
+      "name": "Approved to Render?"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.cfg.frontTemplateId }}",
+          "mode": "id"
+        },
+        "options": {
+          "binaryPropertyName": "data"
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1136,
+        32
+      ],
+      "id": "d611e788-a7a6-499a-a135-11c45da9d9a6",
+      "name": "Get Front Template"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $('Approved to Render?').first().json.photo_file_id }}",
+          "mode": "id"
+        },
+        "options": {
+          "binaryPropertyName": "photo"
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1136,
+        208
+      ],
+      "id": "1c69ca1d-db46-45da-92cb-7168c24babc6",
+      "name": "Get Student Photo"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.3,
+      "position": [
+        1360,
+        128
+      ],
+      "id": "a6709919-5860-4d4f-adc0-89d04a1b21c7",
+      "name": "Combine Template and Photo"
+    },
+    {
+      "parameters": {
+        "operation": "resize",
+        "dataPropertyName": "photo",
+        "width": 244,
+        "height": 332,
+        "resizeOption": "ignoreAspectRatio",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1504,
+        0
+      ],
+      "id": "db99c3e1-bd0c-4133-96fc-d56c15bc75ce",
+      "name": "Resize Photo"
+    },
+    {
+      "parameters": {
+        "operation": "composite",
+        "dataPropertyNameComposite": "photo",
+        "positionX": 48,
+        "positionY": 150,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ],
+      "id": "884611c4-84f7-4f69-8d84-8bbf8ba18b61",
+      "name": "Place Photo"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Approved to Render?').first().json.final_name }}",
+        "fontSize": 34,
+        "fontColor": "#142860",
+        "positionX": 330,
+        "positionY": 209,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1712,
+        208
+      ],
+      "id": "d0334d69-3716-4fd6-878d-90e9c3a52b5e",
+      "name": "Front - Full Name"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Approved to Render?').first().json.student_number }}",
+        "fontSize": 38,
+        "fontColor": "#142860",
+        "positionX": 330,
+        "positionY": 315,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1888,
+        208
+      ],
+      "id": "61cb9bec-f13b-43df-9296-6c3de679de97",
+      "name": "Front - Student Number"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Approved to Render?').first().json.final_course }}",
+        "fontSize": 34,
+        "fontColor": "#142860",
+        "positionX": 330,
+        "positionY": 403,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        400
+      ],
+      "id": "c332105b-7e71-4521-b4fd-28720732502b",
+      "name": "Front - Course"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Approved to Render?').first().json.final_year }}",
+        "fontSize": 34,
+        "fontColor": "#142860",
+        "positionX": 620,
+        "positionY": 403,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "lineLength": 40,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        400
+      ],
+      "id": "33624a91-5afe-46a4-9281-459743a74549",
+      "name": "Front - Year Level"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Config').first().json.cfg.academicYear }}",
+        "fontSize": 30,
+        "fontColor": "#142860",
+        "positionX": 330,
+        "positionY": 490,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1728,
+        400
+      ],
+      "id": "57835f8f-837a-498a-b083-764269048df1",
+      "name": "Front - Valid For"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.cfg.backTemplateId }}",
+          "mode": "id"
+        },
+        "options": {
+          "binaryPropertyName": "data"
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1200,
+        368
+      ],
+      "id": "ab6db165-772e-4769-98ce-c55fae9c3213",
+      "name": "Get Back Template"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Approved to Render?').first().json.application_ref }}",
+        "fontSize": 28,
+        "fontColor": "#142860",
+        "positionX": 44,
+        "positionY": 458,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        560
+      ],
+      "id": "36aed1ee-c026-4049-8187-60d40eb18466",
+      "name": "Back - Application Ref"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "text": "={{ $('Approved to Render?').first().json.issued_on }}",
+        "fontSize": 28,
+        "fontColor": "#142860",
+        "positionX": 520,
+        "positionY": 458,
+        "horizontalAlignment": "west",
+        "verticalAlignment": "north",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.editImage",
+      "typeVersion": 2,
+      "position": [
+        1488,
+        560
+      ],
+      "id": "d3b38216-4a83-42ec-8a24-fd2ca6a2238b",
+      "name": "Back - Issued On"
+    },
+    {
+      "parameters": {
+        "name": "={{ $('Approved to Render?').first().json.application_ref }}_front.png",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.cfg.generatedFolderId }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1904,
+        400
+      ],
+      "id": "2316d399-f93b-4be8-9939-272370efbb5f",
+      "name": "Save Front ID"
+    },
+    {
+      "parameters": {
+        "name": "={{ $('Approved to Render?').first().json.application_ref }}_back.png",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.cfg.generatedFolderId }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1648,
+        560
+      ],
+      "id": "37d1f2ad-dd22-42f3-8552-087bd29e1df4",
+      "name": "Save Back ID"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.3,
+      "position": [
+        2080,
+        544
+      ],
+      "id": "0a46d326-a779-403f-aa30-3c6f39cb8450",
+      "name": "Wait for Both Images"
+    },
+    {
+      "parameters": {
+        "jsCode": "const files = $input.all().map((i) => i.json);\nconst front = files.find((f) => String(f.name).endsWith('_front.png'));\nconst back = files.find((f) => String(f.name).endsWith('_back.png'));\nif (!front || !back) throw new Error('Both ID images must be uploaded before the record is updated.');\n\nconst g = $('Approved to Render?').first().json;\nconst app = $('Lookup Application').all().map((i) => i.json).find((r) => r.application_ref);\n\nreturn [{\n  json: {\n    application_ref: app.application_ref,\n    submitted_at: app.submitted_at,\n    full_name: app.full_name,\n    student_number: app.student_number,\n    course: app.course,\n    year_level: app.year_level,\n    contact_email: app.contact_email,\n    photo_file_id: app.photo_file_id,\n    status: 'GENERATED',\n    review_reason: app.review_reason,\n    approved_by: g.reviewer,\n    approved_at: g.approved_at,\n    output_front_id: front.id,\n    output_back_id: back.id,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2256,
+        544
+      ],
+      "id": "c8392d32-db73-492a-be63-5576b49a64cb",
+      "name": "Build Approved Row"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "application_ref"
+          ],
+          "schema": [
+            {
+              "id": "application_ref",
+              "displayName": "application_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "submitted_at",
+              "displayName": "submitted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "full_name",
+              "displayName": "full_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "student_number",
+              "displayName": "student_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "course",
+              "displayName": "course",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "year_level",
+              "displayName": "year_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "contact_email",
+              "displayName": "contact_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "photo_file_id",
+              "displayName": "photo_file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "review_reason",
+              "displayName": "review_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "approved_by",
+              "displayName": "approved_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "approved_at",
+              "displayName": "approved_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "output_front_id",
+              "displayName": "output_front_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "output_back_id",
+              "displayName": "output_back_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2448,
+        544
+      ],
+      "id": "a35cf118-7027-4a56-85cf-0a938e57eb4e",
+      "name": "Mark Generated"
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nreturn [{\n  json: {\n    timestamp: new Date().toISOString(),\n    application_ref: r.application_ref,\n    event: r.status === 'DENIED' ? 'APPLICATION_DENIED' : 'ID_GENERATED',\n    detail: `reviewed_by=${r.approved_by}; student_number=${r.student_number}`,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2672,
+        800
+      ],
+      "id": "47176575-5384-491e-92a6-5f818e40b2ef",
+      "name": "Build Audit Entry"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Audit_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "application_ref",
+              "displayName": "application_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "event",
+              "displayName": "event",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "detail",
+              "displayName": "detail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2848,
+        544
+      ],
+      "id": "752d079d-2fcb-476f-80de-e0d5b961bf6f",
+      "name": "Write Audit Log"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "0a668cda-4bf0-4d05-a07c-6ca21441ec60",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "DENY",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        240,
+        832
+      ],
+      "id": "d7a84e84-a377-4499-ad6e-fbcdedd9bee0",
+      "name": "Denied?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const g = $input.first().json;\nconst app = $('Lookup Application').all().map((i) => i.json).find((r) => r.application_ref);\n\nreturn [{\n  json: {\n    application_ref: app.application_ref,\n    submitted_at: app.submitted_at,\n    full_name: app.full_name,\n    student_number: app.student_number,\n    course: app.course,\n    year_level: app.year_level,\n    contact_email: app.contact_email,\n    photo_file_id: app.photo_file_id,\n    status: 'DENIED',\n    review_reason: app.review_reason,\n    approved_by: g.reviewer,\n    approved_at: g.approved_at,\n    output_front_id: '',\n    output_back_id: '',\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        640
+      ],
+      "id": "2757bca4-fdd0-4c69-bae9-0de77b188f1b",
+      "name": "Build Denied Row"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "application_ref"
+          ],
+          "schema": [
+            {
+              "id": "application_ref",
+              "displayName": "application_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "submitted_at",
+              "displayName": "submitted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "full_name",
+              "displayName": "full_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "student_number",
+              "displayName": "student_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "course",
+              "displayName": "course",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "year_level",
+              "displayName": "year_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "contact_email",
+              "displayName": "contact_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "photo_file_id",
+              "displayName": "photo_file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "review_reason",
+              "displayName": "review_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "approved_by",
+              "displayName": "approved_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "approved_at",
+              "displayName": "approved_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "output_front_id",
+              "displayName": "output_front_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "output_back_id",
+              "displayName": "output_back_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        800,
+        800
+      ],
+      "id": "90856496-5e64-4043-ab20-f4f563a0145f",
+      "name": "Mark Denied"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "4454c13e-ad44-405a-857d-f986a550b76a",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "RESEND",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        448,
+        1056
+      ],
+      "id": "c057fe13-703e-4afa-930c-fcd9630b3b44",
+      "name": "Resend?"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.temp_pdf_file_id }}",
+          "mode": "id"
+        },
+        "options": {
+          "binaryPropertyName": "pdf"
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        800,
+        976
+      ],
+      "id": "32e070ac-05ab-44ae-9e74-af00d50dddba",
+      "name": "Get Temporary PDF"
+    },
+    {
+      "parameters": {
+        "jsCode": "const g = $('Approval Gate').first().json;\n\nreturn [{\n  json: {\n    application_ref: g.application_ref,\n    temp_pdf_file_id: g.temp_pdf_file_id,\n    to: g.to,\n    full_name: g.full_name,\n  },\n  binary: $input.first().binary,\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        976
+      ],
+      "id": "a53adfee-d576-47c8-94b9-988e993ca1f2",
+      "name": "Prepare Resend Email"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.to }}",
+        "subject": "=Temporary Demo ID - {{ $json.application_ref }}",
+        "message": "=<p>Hello {{ $json.full_name }},</p>\n<p>Your temporary demo ID for application <b>{{ $json.application_ref }}</b> is attached as a PDF. This message was resent by an administrator.</p>\n<p>Please note:</p>\n<ul>\n  <li>This is a <b>TEMPORARY DEMO ID</b>. It is <b>NOT VALID FOR IDENTIFICATION</b>.</li>\n  <li>It does <b>NOT</b> mean your application is finally approved. An administrator must still review and approve it before a final ID is generated.</li>\n</ul>\n<p>This is an automated message from a fictional portfolio demo (Lakeview Demo College).</p>",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "pdf"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1248,
+        976
+      ],
+      "id": "28abd87b-4db5-4cce-af66-ac43074bbd6c",
+      "name": "Send Resent Email",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const j = $input.first().json;\nconst g = $('Approval Gate').first().json;\n\nconst sent = Array.isArray(j.labelIds) && j.labelIds.includes('SENT') && !j.error;\nconst raw = j.error && (j.error.message || j.error);\nconst note = sent ? 'Gmail confirmed SENT (resent by admin)' : String(raw || 'Gmail did not confirm SENT').slice(0, 200);\n\nreturn [{\n  json: {\n    application_ref: g.application_ref,\n    temp_pdf_file_id: g.temp_pdf_file_id,\n    email_status: sent ? 'SENT' : 'FAILED',\n    email_at: new Date().toISOString(),\n    email_note: note,\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        976
+      ],
+      "id": "4c54497b-4a07-400f-8edf-60dd637d42a1",
+      "name": "Record Resend Result"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.cfg.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Applications",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "application_ref"
+          ],
+          "schema": [
+            {
+              "id": "application_ref",
+              "displayName": "application_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "submitted_at",
+              "displayName": "submitted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "full_name",
+              "displayName": "full_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "student_number",
+              "displayName": "student_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "course",
+              "displayName": "course",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "year_level",
+              "displayName": "year_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "contact_email",
+              "displayName": "contact_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "photo_file_id",
+              "displayName": "photo_file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "review_reason",
+              "displayName": "review_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "approved_by",
+              "displayName": "approved_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "approved_at",
+              "displayName": "approved_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "output_front_id",
+              "displayName": "output_front_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "output_back_id",
+              "displayName": "output_back_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1728,
+        960
+      ],
+      "id": "13e5b244-7d0e-46a2-a066-3faf69ca415f",
+      "name": "Update Email Status"
+    },
+    {
+      "parameters": {
+        "content": "## WF-B - Admin Review, Final ID and Resend\nAdmin form (Basic Auth) -> approval gate.\nApprove: draw the final front and back, save to a private folder, mark GENERATED.\nDeny: mark DENIED. Resend Temporary ID: re-send the stored PDF when the first email FAILED.\n\n**Before the first run:** open **Config** and paste your IDs. Select Google Sheets, Google Drive and Gmail credentials, and a Basic Auth credential on **Admin Review Form**.\n\nThe final ID is rendered ONLY when the gate returns RENDER. DEMO data only.",
+        "height": 310,
+        "width": 560
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -390
+      ],
+      "id": "bb8d8e0a-197f-4cef-be85-336d08ec194d",
+      "name": "Notes"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Admin Review Form": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Lookup Application",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Application": {
+      "main": [
+        [
+          {
+            "node": "Lookup Roster",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Roster": {
+      "main": [
+        [
+          {
+            "node": "Approval Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval Gate": {
+      "main": [
+        [
+          {
+            "node": "Approved to Render?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved to Render?": {
+      "main": [
+        [
+          {
+            "node": "Get Front Template",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Student Photo",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Back Template",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Denied?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Front Template": {
+      "main": [
+        [
+          {
+            "node": "Combine Template and Photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Student Photo": {
+      "main": [
+        [
+          {
+            "node": "Combine Template and Photo",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combine Template and Photo": {
+      "main": [
+        [
+          {
+            "node": "Resize Photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resize Photo": {
+      "main": [
+        [
+          {
+            "node": "Place Photo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Place Photo": {
+      "main": [
+        [
+          {
+            "node": "Front - Full Name",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Full Name": {
+      "main": [
+        [
+          {
+            "node": "Front - Student Number",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Student Number": {
+      "main": [
+        [
+          {
+            "node": "Front - Course",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Course": {
+      "main": [
+        [
+          {
+            "node": "Front - Year Level",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Year Level": {
+      "main": [
+        [
+          {
+            "node": "Front - Valid For",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Back Template": {
+      "main": [
+        [
+          {
+            "node": "Back - Application Ref",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Back - Application Ref": {
+      "main": [
+        [
+          {
+            "node": "Back - Issued On",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Front - Valid For": {
+      "main": [
+        [
+          {
+            "node": "Save Front ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Back - Issued On": {
+      "main": [
+        [
+          {
+            "node": "Save Back ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Front ID": {
+      "main": [
+        [
+          {
+            "node": "Wait for Both Images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Back ID": {
+      "main": [
+        [
+          {
+            "node": "Wait for Both Images",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Wait for Both Images": {
+      "main": [
+        [
+          {
+            "node": "Build Approved Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Approved Row": {
+      "main": [
+        [
+          {
+            "node": "Mark Generated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Generated": {
+      "main": [
+        [
+          {
+            "node": "Build Audit Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Audit Entry": {
+      "main": [
+        [
+          {
+            "node": "Write Audit Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Denied?": {
+      "main": [
+        [
+          {
+            "node": "Build Denied Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resend?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Denied Row": {
+      "main": [
+        [
+          {
+            "node": "Mark Denied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Denied": {
+      "main": [
+        [
+          {
+            "node": "Build Audit Entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resend?": {
+      "main": [
+        [
+          {
+            "node": "Get Temporary PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Temporary PDF": {
+      "main": [
+        [
+          {
+            "node": "Prepare Resend Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Resend Email": {
+      "main": [
+        [
+          {
+            "node": "Send Resent Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Resent Email": {
+      "main": [
+        [
+          {
+            "node": "Record Resend Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Resend Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Resend Result": {
+      "main": [
+        [
+          {
+            "node": "Update Email Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  }
+}
